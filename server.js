@@ -2,7 +2,7 @@ require('dotenv').config();
 const express=require('express'),http=require('http'),fs=require('fs');
 const mysql=require('mysql2/promise'),bcrypt=require('bcryptjs'),jwt=require('jsonwebtoken'),multer=require('multer');
 const {Server}=require('socket.io');
-const webpush=require('web-push');
+const webpush=require('web-push'),crypto=require('crypto');
 const app=express(),server=http.createServer(app),io=new Server(server);
 const db=mysql.createPool({allowPublicKeyRetrieval:true,host:process.env.DB_HOST||'localhost',port:+process.env.DB_PORT||3306,user:process.env.DB_USER||'root',password:process.env.DB_PASS||'',database:process.env.DB_NAME||'campusfix'});
 const SECRET=process.env.JWT_SECRET||'change-me';
@@ -10,7 +10,7 @@ const STATUSES=['Reported','Assigned','In Progress','Resolved'],PRIORITIES=['Low
 const EXT={'image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp'};
 const UPLOADS=process.env.UPLOAD_DIR||'uploads';fs.mkdirSync(UPLOADS,{recursive:true});
 const upload=multer({storage:multer.diskStorage({destination:UPLOADS,filename:(q,f,cb)=>cb(null,Date.now()+'-'+Math.floor(Math.random()*1e6)+EXT[f.mimetype])}),limits:{fileSize:5e6},fileFilter:(q,f,cb)=>cb(null,!!EXT[f.mimetype])});
-app.use(express.json());app.use(express.static('public'));app.use('/uploads',express.static(UPLOADS));
+app.set('trust proxy',1);app.use(express.json());app.use(express.static('public'));app.use('/uploads',express.static(UPLOADS));
 
 const wrap=fn=>(q,s)=>fn(q,s).catch(e=>{console.error(e);s.status(500).json({error:'Server error'})});
 const auth=(...roles)=>(q,s,next)=>{
@@ -66,6 +66,40 @@ app.post('/api/login',wrap(async(q,s)=>{
   s.json({token:sign(u),user:{id:u.id,role:u.role,name:u.name}});
 }));
 
+// ---- Forgot password (students) ----
+async function sendMail(to,subject,html){
+  const key=process.env.BREVO_API_KEY;
+  if(!key||!process.env.MAIL_FROM){console.log(`[Email not configured] To: ${to}\n${subject}\n${html.replace(/<[^>]+>/g,' ')}`);return}
+  const r=await fetch('https://api.brevo.com/v3/smtp/email',{method:'POST',headers:{'api-key':key,'content-type':'application/json',accept:'application/json'},
+    body:JSON.stringify({sender:{name:'CampusFix',email:process.env.MAIL_FROM},to:[{email:to}],subject,htmlContent:html})});
+  if(!r.ok)console.error('Email failed:',await r.text());
+}
+const resetHits=new Map();
+const tooMany=ip=>{const now=Date.now(),a=(resetHits.get(ip)||[]).filter(t=>now-t<36e5);a.push(now);resetHits.set(ip,a);return a.length>5};
+const sha=t=>crypto.createHash('sha256').update(String(t||'')).digest('hex');
+app.post('/api/forgot',wrap(async(q,s)=>{
+  if(tooMany(q.ip))return s.status(429).json({error:'Too many requests. Please try again in an hour.'});
+  const email=(q.body.email||'').trim().toLowerCase();
+  const [[u]]=await db.execute("SELECT id,name,email FROM users WHERE email=? AND role='student'",[email]);
+  if(u){
+    const token=crypto.randomBytes(32).toString('hex');
+    await db.execute('DELETE FROM password_resets WHERE user_id=?',[u.id]);
+    await db.execute('INSERT INTO password_resets(user_id,token_hash,expires_at) VALUES(?,?,DATE_ADD(NOW(),INTERVAL 30 MINUTE))',[u.id,sha(token)]);
+    const link=(process.env.APP_URL||'http://localhost:'+(process.env.PORT||3000))+'/#reset='+token;
+    await sendMail(u.email,'Reset your CampusFix password',`<p>Hi ${u.name.replace(/[<>&"]/g,'')},</p><p>Click the link below to choose a new password. It works for 30 minutes.</p><p><a href="${link}">Reset my password</a></p><p>If you did not ask for this, you can ignore this email.</p>`);
+  }
+  s.json({ok:true});   // same answer whether or not the email exists
+}));
+app.post('/api/reset',wrap(async(q,s)=>{
+  const {token,password}=q.body;
+  if((password||'').length<6)return s.status(400).json({error:'Password must be 6+ characters'});
+  const [[r]]=await db.execute('SELECT user_id FROM password_resets WHERE token_hash=? AND expires_at>NOW()',[sha(token)]);
+  if(!r)return s.status(400).json({error:'This reset link is invalid or has expired. Please request a new one.'});
+  await db.execute('UPDATE users SET password=? WHERE id=?',[await bcrypt.hash(password,10),r.user_id]);
+  await db.execute('DELETE FROM password_resets WHERE user_id=?',[r.user_id]);
+  s.json({ok:true});
+}));
+
 app.post('/api/issues',auth('student'),upload.single('image'),wrap(async(q,s)=>{
   const {category,location,description}=q.body;
   if(!category||!location||!description)return s.status(400).json({error:'Category, location and description are required'});
@@ -83,13 +117,29 @@ app.get('/api/issues',auth(),wrap(async(q,s)=>{
   if(category){w.push('i.category=?');p.push(category)}
   if(term){w.push('(i.location LIKE ? OR i.description LIKE ?)');p.push(`%${term}%`,`%${term}%`)}
   const [rows]=await db.execute(`SELECT i.*,st.name student_name,sf.name staff_name,
-    (SELECT remarks FROM issue_history h WHERE h.issue_id=i.id ORDER BY h.id DESC LIMIT 1) remark
+    (SELECT remarks FROM issue_history h WHERE h.issue_id=i.id ORDER BY h.id DESC LIMIT 1) remark,(SELECT COUNT(*) FROM issue_votes v WHERE v.issue_id=i.id) votes
     FROM issues i JOIN users st ON st.id=i.student_id LEFT JOIN users sf ON sf.id=i.assigned_to
     ${w.length?'WHERE '+w.join(' AND '):''}
     ORDER BY i.status='Resolved',FIELD(i.priority,'High','Medium','Low'),i.created_at DESC`,p);
   s.json(rows);
 }));
 
+// Campus-wide feed for students: no reporter names, so students can check for duplicates before reporting
+app.get('/api/feed',auth('student'),wrap(async(q,s)=>{
+  const [rows]=await db.execute(`SELECT i.id,i.category,i.location,i.description,i.image,i.status,i.created_at,
+    (SELECT COUNT(*) FROM issue_votes v WHERE v.issue_id=i.id) votes,
+    EXISTS(SELECT 1 FROM issue_votes v WHERE v.issue_id=i.id AND v.user_id=?) voted,
+    (i.student_id=?) mine FROM issues i ORDER BY i.status='Resolved',votes DESC,i.created_at DESC LIMIT 200`,[q.user.id,q.user.id]);
+  s.json(rows);
+}));
+app.post('/api/issues/:id/vote',auth('student'),wrap(async(q,s)=>{
+  const [[i]]=await db.execute('SELECT student_id FROM issues WHERE id=?',[q.params.id]);
+  if(!i)return s.status(404).json({error:'Issue not found'});
+  if(i.student_id===q.user.id)return s.status(400).json({error:'You reported this issue yourself'});
+  const [d]=await db.execute('DELETE FROM issue_votes WHERE issue_id=? AND user_id=?',[q.params.id,q.user.id]);
+  if(!d.affectedRows)await db.execute('INSERT INTO issue_votes(issue_id,user_id) VALUES(?,?)',[q.params.id,q.user.id]);
+  s.json({voted:!d.affectedRows});
+}));
 app.patch('/api/issues/:id/assign',auth('admin'),wrap(async(q,s)=>{
   const {staffId,priority}=q.body;
   if(!PRIORITIES.includes(priority))return s.status(400).json({error:'Invalid priority'});

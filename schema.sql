@@ -26,3 +26,9 @@ CREATE TABLE IF NOT EXISTS notifications(
 CREATE TABLE IF NOT EXISTS push_subscriptions(
   id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, endpoint VARCHAR(500) NOT NULL UNIQUE,
   p256dh VARCHAR(200) NOT NULL, auth VARCHAR(100) NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id));
+CREATE TABLE IF NOT EXISTS issue_votes(
+  issue_id INT NOT NULL, user_id INT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(issue_id,user_id), FOREIGN KEY(issue_id) REFERENCES issues(id), FOREIGN KEY(user_id) REFERENCES users(id));
+CREATE TABLE IF NOT EXISTS password_resets(
+  id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, token_hash CHAR(64) NOT NULL,
+  expires_at DATETIME NOT NULL, INDEX(token_hash), FOREIGN KEY(user_id) REFERENCES users(id));

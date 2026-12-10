@@ -3,7 +3,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const each=(a,f)=>a.map(f).join('');
 const CATS=['Electrical','Plumbing','Furniture','Lab equipment','Cleanliness','Other'],STATUSES=['Reported','Assigned','In Progress','Resolved'];
 const BADGE={Reported:'secondary',Assigned:'info','In Progress':'warning',Resolved:'success'},PRI={High:'danger',Medium:'warning',Low:'secondary'};
-let token=localStorage.token,user=JSON.parse(localStorage.user||'null'),socket,issues=[],staff=[],stats={byStatus:[],hot:[]},notifs=[],unread=0,filters={};
+let feed=[],token=localStorage.token,user=JSON.parse(localStorage.user||'null'),socket,issues=[],staff=[],stats={byStatus:[],hot:[]},notifs=[],unread=0,filters={};
 
 const toast=(m,t='dark')=>{const e=document.createElement('div');e.className=`toast show align-items-center text-bg-${t} border-0`;e.innerHTML=`<div class="toast-body">${esc(m)}</div>`;$('#toasts').append(e);setTimeout(()=>e.remove(),4000)};
 const guard=fn=>async(...a)=>{try{await fn(...a)}catch(e){toast(e.message,'danger')}};
@@ -39,6 +39,20 @@ function landing(){
   document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>authView(b.dataset.go));
 }
 
+function forgotView(token){
+  const reset=!!token;
+  $('#app').innerHTML=`<div class="auth-wrap"><div class="auth-card"><a href="#" id="home" class="small text-decoration-none">&larr; Back to sign in</a>
+  <h2 class="mt-3 mb-1">${reset?'Choose a new password':'Forgot your password?'}</h2>
+  <p class="text-muted">${reset?'Enter a new password for your student account.':'Enter your student email and we will send you a link to reset your password.'}</p>
+  <form id="f">${reset?'<input class="form-control mb-3" type="password" name="password" placeholder="New password (6+ characters)" minlength="6" required>':'<input class="form-control mb-3" type="email" name="email" placeholder="Email" required>'}
+  <button class="btn btn-success w-100">${reset?'Update password':'Send reset link'}</button></form>
+  <p class="small text-muted mt-3 mb-0">Staff and administrators: ask the administrator to reset your password.</p></div></div>`;
+  $('#home').onclick=e=>{e.preventDefault();history.replaceState(null,'',location.pathname);authView()};
+  $('#f').onsubmit=guard(async e=>{e.preventDefault();const body=Object.fromEntries(new FormData(e.target));
+    if(reset){await api('/reset',{method:'POST',body:{...body,token}});history.replaceState(null,'',location.pathname);authView();toast('Password updated. Please log in.','success')}
+    else{await api('/forgot',{method:'POST',body});e.target.innerHTML='<p class="mb-0">If that email belongs to a student account, a reset link is on its way. It works for 30 minutes.</p>'}});
+}
+
 function authView(mode='login'){
   $('#app').innerHTML=`<div class="auth-wrap"><div class="auth-card"><a href="#" id="home" class="small text-decoration-none">&larr; Back to home</a><h2 class="mt-3 mb-1">${mode==='login'?'Welcome back':'Create your account'}</h2>
   <p class="text-muted">${mode==='login'?'Log in to report or track campus issues.':'Students can register here. Staff and admin accounts are issued by the college.'}</p>
@@ -47,8 +61,9 @@ function authView(mode='login'){
   <input class="form-control mb-2" type="email" name="email" placeholder="Email" required>
   <input class="form-control mb-3" type="password" name="password" placeholder="Password (6+ characters)" minlength="6" required>
   <button class="btn btn-success w-100">${mode==='login'?'Log in':'Create student account'}</button></form>
-  <p class="small text-center mt-3 mb-0"><a href="#" id="sw">${mode==='login'?'New student? Create an account':'Have an account? Log in'}</a></p></div></div>`;
+  ${mode==='login'?'<p class="small text-center mt-3 mb-0"><a href="#" id="fp">Forgot password?</a></p>':''}<p class="small text-center mt-2 mb-0"><a href="#" id="sw">${mode==='login'?'New student? Create an account':'Have an account? Log in'}</a></p></div></div>`;
   $('#home').onclick=e=>{e.preventDefault();landing()};
+  if($('#fp'))$('#fp').onclick=e=>{e.preventDefault();forgotView()};
   $('#sw').onclick=e=>{e.preventDefault();authView(mode==='login'?'register':'login')};
   $('#f').onsubmit=guard(async e=>{e.preventDefault();
     const d=await api('/'+mode,{method:'POST',body:Object.fromEntries(new FormData(e.target))});
@@ -97,13 +112,29 @@ function shell(){
   if(user.role==='student'){
     M.innerHTML=`<div class="row g-4"><div class="col-lg-4"><div class="card shadow-sm"><div class="card-body"><h5>Report an issue</h5><form id="rf">
     <select class="form-select mb-2" name="category">${opts(CATS)}</select>
-    <input class="form-control mb-2" name="location" placeholder="Location, e.g. Block A, Room 203" required>
+    <input class="form-control mb-2" name="location" placeholder="Location, e.g. Block A, Room 203" required><div id="dup" class="d-none alert alert-warning small py-2"></div>
     <textarea class="form-control mb-2" name="description" rows="3" placeholder="What is wrong?" required></textarea>
     <input class="form-control mb-3" type="file" name="image" accept="image/jpeg,image/png,image/webp">
     <button class="btn btn-success w-100">Report issue</button></form></div></div></div>
-    <div class="col-lg-8"><h5>My issues</h5><div id="list"></div></div></div>`;
+    <div class="col-lg-8"><ul class="nav nav-pills mb-3"><li class="nav-item"><button class="nav-link active" data-stab="mine">My issues</button></li><li class="nav-item"><button class="nav-link" data-stab="feed">Campus issues</button></li></ul>
+    <div id="tab-mine"><div id="list"></div></div>
+    <div id="tab-feed" class="d-none"><p class="text-muted small">Check here before you report. If your problem is already listed, tap "I have this problem too" instead of reporting it again.</p>
+    <div class="row g-2 mb-3"><div class="col-sm-5"><input id="fsq" class="form-control" placeholder="Search location or description"></div>
+    <div class="col-sm-4"><select id="fsc" class="form-select"><option value="">All categories</option>${opts(CATS)}</select></div>
+    <div class="col-sm-3"><select id="fss" class="form-select"><option value="open">Open</option><option value="resolved">Resolved</option><option value="all">All</option></select></div></div>
+    <div id="feedlist"></div></div></div></div>`;
     $('#rf').onsubmit=guard(async e=>{e.preventDefault();const f=e.target;
-      const d=await api('/issues',{method:'POST',body:new FormData(f)});toast(`Issue #${d.id} reported`,'success');f.reset();await refresh()});
+      const d=await api('/issues',{method:'POST',body:new FormData(f)});toast(`Issue #${d.id} reported`,'success');f.reset();$('#dup').classList.add('d-none');await refresh()});
+    const showTab=t=>{document.querySelectorAll('[data-stab]').forEach(x=>x.classList.toggle('active',x.dataset.stab===t));$('#tab-mine').classList.toggle('d-none',t!=='mine');$('#tab-feed').classList.toggle('d-none',t!=='feed')};
+    document.querySelectorAll('[data-stab]').forEach(b=>b.onclick=()=>showTab(b.dataset.stab));
+    ['fsq','fsc','fss'].forEach(id=>$('#'+id).oninput=renderFeed);
+    const rf=$('#rf'),box=$('#dup'),hint=()=>{
+      const loc=rf.elements.location.value.trim().toLowerCase(),cat=rf.elements.category.value;
+      const m=loc.length<3?[]:feed.filter(i=>i.status!=='Resolved'&&(i.location.toLowerCase().includes(loc)||loc.includes(i.location.toLowerCase()))).sort((a,b)=>(b.category===cat)-(a.category===cat)).slice(0,3);
+      box.classList.toggle('d-none',!m.length);
+      box.innerHTML=m.length?'<strong>Already reported near this location?</strong>'+each(m,i=>`<div class="mt-1">#${i.id} ${esc(i.category)}, ${esc(i.location)}: ${esc(i.description.slice(0,70))}</div>`)+'<a href="#" data-sw="1">See these in Campus issues</a>':''};
+    rf.elements.location.oninput=hint;rf.elements.category.onchange=hint;
+    box.onclick=e=>{if(e.target.dataset.sw){e.preventDefault();$('#fsq').value=rf.elements.location.value;showTab('feed');renderFeed()}};
   }else if(user.role==='admin'){
     M.innerHTML=`<ul class="nav nav-pills mb-3"><li class="nav-item"><button class="nav-link active" data-tab="issues">Issues</button></li><li class="nav-item"><button class="nav-link" data-tab="staff">Manage staff</button></li></ul>
     <div id="tab-issues"><div class="row g-3 mb-2" id="stats"></div><div class="row g-2 mb-3">
@@ -126,6 +157,7 @@ function shell(){
   M.onclick=guard(async e=>{
     const b=e.target.closest('button[data-act]');if(!b)return;
     const row=b.closest('[data-id]'),id=row.dataset.id,v=n=>row.querySelector(`[name=${n}]`).value;
+    if(b.dataset.act==='vote'){await api(`/issues/${id}/vote`,{method:'POST'});return refresh()}
     if(b.dataset.act==='resetpw'){const pw=prompt('New temporary password for '+row.dataset.name+' (6+ characters)');if(!pw)return;await api(`/staff/${id}/password`,{method:'PATCH',body:{password:pw}});return toast('Password reset','success')}
     if(b.dataset.act==='rmstaff'){if(!confirm('Remove '+row.dataset.name+'?'))return;await api(`/staff/${id}`,{method:'DELETE'});staff=await api('/staff');toast('Staff member removed','success');return view()}
     if(b.dataset.act==='assign'){await api(`/issues/${id}/assign`,{method:'PATCH',body:{staffId:v('staff'),priority:v('priority')}});toast('Issue assigned','success')}
@@ -148,14 +180,24 @@ function view(){
     $('#stats').innerHTML=each(STATUSES,s=>`<div class="col-6 col-md-3"><div class="stat s-${s.replace(' ','')}"><div class="small">${s}</div><div class="num">${n[s]||0}</div></div></div>`)+
       `<div class="col-12 small text-muted">Most reported locations: ${each(stats.hot,(h,k)=>(k?', ':'')+esc(h.location)+' ('+h.n+')')||'none yet'}</div>`;
     L.innerHTML=issues.length?`<div class="table-responsive"><table class="table align-middle bg-white shadow-sm"><thead><tr><th>#</th><th>Issue</th><th>Priority</th><th>Status</th><th>Assign</th></tr></thead><tbody>${each(issues,i=>`<tr data-id="${i.id}"><td>${i.id}</td>
-    <td><strong>${esc(i.category)}</strong>, ${esc(i.location)}<div class="small text-muted">${esc(i.description)} (by ${esc(i.student_name)})</div>${thumb(i)}</td>
+    <td><strong>${esc(i.category)}</strong>, ${esc(i.location)}<div class="small text-muted">${esc(i.description)} (by ${esc(i.student_name)})</div>${i.votes?`<div class="small"><span class="badge text-bg-warning">${i.votes} more affected</span></div>`:''}${thumb(i)}</td>
     <td>${badge(i.priority,PRI[i.priority])}</td><td>${badge(i.status,BADGE[i.status])}<div class="small text-muted">${esc(i.staff_name||'')}</div></td>
     <td>${i.status==='Resolved'?'':`<div class="d-flex gap-1 flex-wrap"><select name="staff" class="form-select form-select-sm w-auto">${each(staff,s=>`<option value="${s.id}" ${s.id===i.assigned_to?'selected':''}>${esc(s.name)}</option>`)}</select><select name="priority" class="form-select form-select-sm w-auto">${each(['High','Medium','Low'],p=>`<option ${p===i.priority?'selected':''}>${p}</option>`)}</select><button data-act="assign" class="btn btn-sm btn-success">Assign</button></div>`}</td></tr>`)}</tbody></table></div>`:'<p class="text-muted">No issues match these filters.</p>';
   }
 }
+function renderFeed(){
+  const el=$('#feedlist');if(!el)return;
+  const t=$('#fsq').value.toLowerCase(),c=$('#fsc').value,sc=$('#fss').value;
+  const l=feed.filter(i=>(!c||i.category===c)&&(sc==='all'||(sc==='open')===(i.status!=='Resolved'))&&(!t||(i.location+' '+i.description).toLowerCase().includes(t)));
+  el.innerHTML=each(l,i=>`<div class="card issue st-${i.status.replace(' ','')} mb-3" data-id="${i.id}"><div class="card-body"><div class="d-flex justify-content-between"><strong>#${i.id} ${esc(i.category)}, ${esc(i.location)}</strong>${badge(i.status,BADGE[i.status])}</div>
+  <p class="mb-1 mt-2">${esc(i.description)}</p>${thumb(i)}
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2"><span class="small text-muted">${i.votes} ${i.votes==1?'student has':'students have'} confirmed this, reported ${new Date(i.created_at).toLocaleDateString()}</span>
+  ${i.mine?'<span class="badge text-bg-light">Your report</span>':i.status==='Resolved'?'':`<button data-act="vote" class="btn btn-sm ${i.voted?'btn-success':'btn-outline-success'}">${i.voted?'You confirmed this':'I have this problem too'}</button>`}</div></div></div>`)||'<p class="text-muted">No matching issues. If your problem is not listed, report it using the form.</p>';
+}
 async function refresh(){
   issues=await api('/issues'+(user.role==='admin'?'?'+new URLSearchParams(filters):''));
   if(user.role==='admin'){if(!staff.length)staff=await api('/staff');stats=await api('/stats')}
+  if(user.role==='student'){feed=await api('/feed');renderFeed()}
   view();
 }
 function start(){
@@ -164,4 +206,5 @@ function start(){
   socket.on('notification',n=>{notifs.unshift(n);unread++;paintBell();toast(n.message,'success');guard(refresh)()});
   shell();guard(refresh)();
 }
-token&&user?start():landing();
+const rt=(location.hash.match(/^#reset=([a-f0-9]{64})$/)||[])[1];
+if(rt)forgotView(rt);else token&&user?start():landing();

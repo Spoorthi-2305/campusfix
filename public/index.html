@@ -1,0 +1,46 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#172033"><title>CampusFix</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<style>
+:root{--ink:#172033;--paper:#f4f6f9;--hv:#f5c518;--ok:#1f8a70;--steel:#5b6b7f;--line:#dde3ea}
+body{background:var(--paper);color:var(--ink);font-family:'DM Sans',system-ui,sans-serif}
+h1,h2,h5,.logo,.num{font-family:'Bricolage Grotesque','DM Sans',sans-serif;letter-spacing:-.01em}
+:focus-visible{outline:3px solid var(--hv);outline-offset:2px}
+.btn-success{--bs-btn-bg:#f5c518;--bs-btn-border-color:#f5c518;--bs-btn-color:#172033;--bs-btn-hover-bg:#e3b30c;--bs-btn-hover-border-color:#e3b30c;--bs-btn-hover-color:#172033;--bs-btn-active-bg:#d4a40a;--bs-btn-active-border-color:#d4a40a;--bs-btn-active-color:#172033;--bs-btn-disabled-bg:#f5c518;--bs-btn-disabled-border-color:#f5c518;--bs-btn-disabled-color:#172033;font-weight:700}
+.btn-outline-success{--bs-btn-color:#172033;--bs-btn-border-color:#172033;--bs-btn-hover-bg:#172033;--bs-btn-hover-border-color:#172033;--bs-btn-hover-color:#fff;--bs-btn-active-bg:#172033;--bs-btn-active-border-color:#172033;--bs-btn-active-color:#fff}
+.card{border:1px solid var(--line);border-radius:14px;box-shadow:none!important}
+.logo{font-weight:700;color:#fff;font-size:1.3rem;display:inline-flex;align-items:center}
+.mark{display:inline-block;width:.8em;height:.8em;background:var(--hv);border-radius:3px;margin-right:.55rem;transform:rotate(45deg)}
+.topbar{background:var(--ink);padding:.7rem 0}.topbar .text-muted{color:#b8c2d1!important}
+.topbar .btn-outline-secondary{--bs-btn-color:#fff;--bs-btn-border-color:#5b6b7f;--bs-btn-hover-bg:#fff;--bs-btn-hover-color:#172033;--bs-btn-hover-border-color:#fff}
+.s-Reported,.st-Reported{--c:#8b97a8}.s-Assigned,.st-Assigned{--c:#3b82c4}.s-InProgress,.st-InProgress{--c:var(--hv)}.s-Resolved,.st-Resolved{--c:var(--ok)}
+.stat{background:#fff;border:1px solid var(--line);border-left:5px solid var(--c);border-radius:12px;padding:.8rem 1rem;color:var(--steel)}.stat .num{font-size:2rem;line-height:1.1;font-weight:700;color:var(--ink)}
+.issue{border-left:5px solid var(--c)!important}
+.table thead th{color:var(--steel);font-size:.85rem;font-weight:500}.table{border-radius:12px;overflow:hidden}
+.auth-wrap{min-height:100vh;display:grid;place-items:center;padding:1rem}
+.auth-card{width:100%;max-width:420px;background:#fff;border:1px solid var(--line);border-top:6px solid var(--hv);border-radius:16px;padding:2rem}
+.land-nav,.hero{background:var(--ink);color:#fff}.land-nav{display:flex;justify-content:space-between;align-items:center;padding:1rem clamp(1rem,5vw,4rem)}
+.hero{display:grid;gap:3rem;align-items:center;padding:3rem clamp(1rem,5vw,4rem) 4.5rem}
+@media(min-width:900px){.hero{grid-template-columns:1.15fr 1fr}}
+.hero h1{font-size:clamp(2.3rem,5vw,3.8rem);line-height:1.05;font-weight:700;max-width:14ch}
+.hero p{color:#c9d2df;font-size:1.15rem;max-width:46ch;margin:1.2rem 0 1.8rem}
+.stripe{height:10px;background:repeating-linear-gradient(135deg,var(--hv) 0 14px,var(--ink) 14px 28px)}
+.ticket{background:#fff;color:var(--ink);border-radius:16px;padding:1.5rem;max-width:420px;width:100%;justify-self:center}
+.pill{background:var(--hv);border-radius:99px;padding:.1rem .7rem;font-size:.8rem;font-weight:700;white-space:nowrap;align-self:flex-start}
+.trail{list-style:none;padding:0;margin:1rem 0 .5rem}.trail li{position:relative;padding:0 0 .9rem 1.8rem;color:#8b97a8}
+.trail li::before{content:"";position:absolute;left:0;top:.28rem;width:.85rem;height:.85rem;border-radius:50%;border:2px solid #c3ccd8;background:#fff}
+.trail li::after{content:"";position:absolute;left:calc(.425rem - 1px);top:1.2rem;bottom:-.1rem;width:2px;background:#d7dee8}.trail li:last-child::after{display:none}
+.trail .done{color:var(--ink)}.trail .done::before,.trail .done::after{background:var(--ok);border-color:var(--ok)}
+.trail .now{color:var(--ink);font-weight:700}.trail .now::before{background:var(--hv);border-color:var(--hv);box-shadow:0 0 0 4px rgba(245,197,24,.3)}
+.note{background:var(--paper);border-radius:10px;padding:.6rem .8rem;font-size:.9rem;color:var(--steel)}
+.sec{padding:3.5rem clamp(1rem,5vw,4rem);max-width:1200px;margin:auto}.sec h2{font-size:clamp(1.6rem,3vw,2.2rem);font-weight:700;margin-bottom:2rem;max-width:22ch}
+.steps{list-style:none;padding:0;display:grid;gap:1.5rem;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));counter-reset:s}
+.steps li{border-top:3px solid var(--ink);padding-top:.8rem;counter-increment:s}.steps li::before{content:counter(s);font-family:'Bricolage Grotesque',sans-serif;font-size:1.8rem;font-weight:700}
+.steps b,.roles b{display:block;font-size:1.1rem}.steps span,.roles span{color:var(--steel)}
+.roles{display:grid;gap:2rem;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}.roles div{border-left:3px solid var(--hv);padding-left:1rem}
+.foot{text-align:center;color:var(--steel);font-size:.9rem;padding:2rem 1rem}
+</style></head>
+<body><div id="app"></div><div class="toast-container position-fixed top-0 end-0 p-3" id="toasts" style="z-index:2000"></div>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="/socket.io/socket.io.js"></script><script src="app.js"></script></body></html>

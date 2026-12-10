@@ -1,0 +1,28 @@
+CREATE DATABASE IF NOT EXISTS campusfix;
+USE campusfix;
+CREATE TABLE IF NOT EXISTS users(
+  id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100) NOT NULL,
+  email VARCHAR(120) UNIQUE NOT NULL, password VARCHAR(100) NOT NULL,
+  role ENUM('student','admin','staff') NOT NULL DEFAULT 'student',
+  skill VARCHAR(40), phone VARCHAR(20), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS issues(
+  id INT AUTO_INCREMENT PRIMARY KEY, student_id INT NOT NULL,
+  category VARCHAR(40) NOT NULL, location VARCHAR(120) NOT NULL,
+  description TEXT NOT NULL, image VARCHAR(200),
+  priority ENUM('Low','Medium','High') DEFAULT 'Medium',
+  status ENUM('Reported','Assigned','In Progress','Resolved') DEFAULT 'Reported',
+  assigned_to INT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY(student_id) REFERENCES users(id), FOREIGN KEY(assigned_to) REFERENCES users(id));
+CREATE TABLE IF NOT EXISTS issue_history(
+  id INT AUTO_INCREMENT PRIMARY KEY, issue_id INT NOT NULL, status VARCHAR(20) NOT NULL,
+  remarks VARCHAR(255), changed_by INT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY(issue_id) REFERENCES issues(id));
+CREATE TABLE IF NOT EXISTS notifications(
+  id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, issue_id INT,
+  type VARCHAR(30) NOT NULL, message VARCHAR(255) NOT NULL, is_read TINYINT(1) DEFAULT 0,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(user_id,is_read,created_at),
+  FOREIGN KEY(user_id) REFERENCES users(id));
+CREATE TABLE IF NOT EXISTS push_subscriptions(
+  id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, endpoint VARCHAR(500) NOT NULL UNIQUE,
+  p256dh VARCHAR(200) NOT NULL, auth VARCHAR(100) NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id));

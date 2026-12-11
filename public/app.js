@@ -79,6 +79,7 @@ async function loadNotifs(){const [l,c]=await Promise.all([api('/notifications')
 const badge=(t,c)=>`<span class="badge text-bg-${c}">${esc(t)}</span>`;
 const thumb=i=>i.image?`<a href="/uploads/${esc(i.image)}" target="_blank"><img src="/uploads/${esc(i.image)}" alt="Issue photo" class="rounded mt-2" style="height:60px"></a>`:'';
 const opts=a=>each(a,x=>`<option>${x}</option>`);
+const overdue=i=>i.escalation_level>0&&i.status!=='Resolved'?`<div class="mb-1">${badge(i.escalation_level>1?'Escalated: taking longer than expected':'Overdue',i.escalation_level>1?'danger':'warning')}</div>`:'';
 
 const urlB64=s=>{const p='='.repeat((4-s.length%4)%4),b=(s+p).replace(/-/g,'+').replace(/_/g,'/'),r=atob(b);return Uint8Array.from([...r].map(c=>c.charCodeAt(0)))};
 async function enablePush(){
@@ -96,13 +97,16 @@ function shell(){
   <div class="dropdown"><button class="btn btn-light" data-bs-toggle="dropdown" data-bs-auto-close="outside">&#9881; Settings</button>
   <div class="dropdown-menu dropdown-menu-end p-3" style="width:300px"><button id="pushbtn" class="btn btn-success btn-sm w-100 mb-3">Enable alerts on this device</button>
   <label class="small" for="ph">Mobile number for SMS (optional)</label><div class="input-group input-group-sm"><input id="ph" class="form-control" placeholder="10-digit number"><button id="phsave" class="btn btn-outline-success">Save</button></div>
-  <div class="form-text">SMS is sent when an issue is assigned or resolved.</div><hr class="my-3"><button id="pwopen" class="btn btn-outline-success btn-sm w-100">Change password</button></div></div>
+  <div class="form-text">SMS is sent when an issue is assigned or resolved.</div><button id="testalert" class="btn btn-outline-success btn-sm w-100 mt-3">Send me a test alert</button><hr class="my-3"><button id="pwopen" class="btn btn-outline-success btn-sm w-100">Change password</button></div></div>
   <span class="small text-muted d-none d-sm-inline">${esc(user.name)} (${user.role})</span><button class="btn btn-outline-secondary btn-sm" id="out">Log out</button></div></div></nav><div class="container pb-5" id="main"></div>
   <div class="modal fade" id="pwm" tabindex="-1"><div class="modal-dialog"><form class="modal-content" id="pwf"><div class="modal-header"><h5 class="modal-title">Change password</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
   <div class="modal-body"><input class="form-control mb-2" type="password" name="currentPassword" placeholder="Current password" required><input class="form-control" type="password" name="newPassword" placeholder="New password (6+ characters)" minlength="6" required></div>
   <div class="modal-footer"><button class="btn btn-success">Update password</button></div></form></div></div>`;
   $('#out').onclick=logout;
   $('#pwopen').onclick=()=>new bootstrap.Modal($('#pwm')).show();
+  $('#testalert').onclick=guard(async()=>{const r=await api('/test-alert',{method:'POST'});
+    toast([!r.pushOn?'Push: not set up on the server':r.devices?'Push: sent to '+r.devices+' device(s)':'Push: no device registered, tap Enable alerts on this device first',
+      !r.smsOn?'SMS: not set up on the server':!r.hasPhone?'SMS: save your mobile number first':'SMS: sent, check your phone'].join('. '))});
   $('#pwf').onsubmit=guard(async e=>{e.preventDefault();await api('/password',{method:'PATCH',body:Object.fromEntries(new FormData(e.target))});bootstrap.Modal.getInstance($('#pwm')).hide();e.target.reset();toast('Password updated','success')});
   $('#pushbtn').onclick=guard(enablePush);
   $('#phsave').onclick=guard(async()=>{const d=await api('/phone',{method:'PATCH',body:{phone:$('#ph').value}});$('#ph').value=d.phone;toast(d.phone?'Mobile number saved':'Mobile number removed','success')});
@@ -168,7 +172,7 @@ function shell(){
 }
 
 const card=(i,extra='')=>`<div class="card issue st-${i.status.replace(' ','')} mb-3" data-id="${i.id}"><div class="card-body"><div class="d-flex justify-content-between"><strong>#${i.id} ${esc(i.category)}, ${esc(i.location)}</strong>${badge(i.status,BADGE[i.status])}</div>
-<p class="mb-1 mt-2">${esc(i.description)}</p><div class="small text-muted">${i.staff_name?'Handled by '+esc(i.staff_name)+'. ':''}${i.remark&&i.status!=='Reported'?'Latest note: '+esc(i.remark):''}</div>${thumb(i)}${extra}</div></div>`;
+<p class="mb-1 mt-2">${esc(i.description)}</p>${overdue(i)}<div class="small text-muted">${i.staff_name?'Handled by '+esc(i.staff_name)+'. ':''}${i.remark&&i.status!=='Reported'?'Latest note: '+esc(i.remark):''}</div>${thumb(i)}${extra}</div></div>`;
 
 function view(){
   const L=$('#list');if(!L)return;
@@ -178,10 +182,10 @@ function view(){
     const n=Object.fromEntries(stats.byStatus.map(x=>[x.status,x.n]));
     $('#stafflist').innerHTML=each(staff,s=>`<div class="card mb-2" data-id="${s.id}" data-name="${esc(s.name)}"><div class="card-body py-2 d-flex justify-content-between align-items-center flex-wrap gap-2"><div><strong>${esc(s.name)}</strong><div class="small text-muted">${esc(s.email)}${s.skill?', '+esc(s.skill):''}</div></div><div class="d-flex gap-2"><button data-act="resetpw" class="btn btn-sm btn-outline-success">Reset password</button><button data-act="rmstaff" class="btn btn-sm btn-outline-danger">Remove</button></div></div></div>`)||'<p class="text-muted">No staff yet. Add one using the form.</p>';
     $('#stats').innerHTML=each(STATUSES,s=>`<div class="col-6 col-md-3"><div class="stat s-${s.replace(' ','')}"><div class="small">${s}</div><div class="num">${n[s]||0}</div></div></div>`)+
-      `<div class="col-12 small text-muted">Most reported locations: ${each(stats.hot,(h,k)=>(k?', ':'')+esc(h.location)+' ('+h.n+')')||'none yet'}</div>`;
+      `<div class="col-12 small">${stats.overdue?`<span class="badge text-bg-danger">${stats.overdue} overdue</span> `:''}<span class="text-muted">${stats.sla?`SLA targets: High ${stats.sla.High}h, Medium ${stats.sla.Medium}h, Low ${stats.sla.Low}h.`:''} Overdue issues are escalated automatically.</span></div><div class="col-12 small text-muted">Most reported locations: ${each(stats.hot,(h,k)=>(k?', ':'')+esc(h.location)+' ('+h.n+')')||'none yet'}</div>`;
     L.innerHTML=issues.length?`<div class="table-responsive"><table class="table align-middle bg-white shadow-sm"><thead><tr><th>#</th><th>Issue</th><th>Priority</th><th>Status</th><th>Assign</th></tr></thead><tbody>${each(issues,i=>`<tr data-id="${i.id}"><td>${i.id}</td>
     <td><strong>${esc(i.category)}</strong>, ${esc(i.location)}<div class="small text-muted">${esc(i.description)} (by ${esc(i.student_name)})</div>${i.votes?`<div class="small"><span class="badge text-bg-warning">${i.votes} more affected</span></div>`:''}${thumb(i)}</td>
-    <td>${badge(i.priority,PRI[i.priority])}</td><td>${badge(i.status,BADGE[i.status])}<div class="small text-muted">${esc(i.staff_name||'')}</div></td>
+    <td>${badge(i.priority,PRI[i.priority])}</td><td>${badge(i.status,BADGE[i.status])}${overdue(i)}<div class="small text-muted">${esc(i.staff_name||'')}</div></td>
     <td>${i.status==='Resolved'?'':`<div class="d-flex gap-1 flex-wrap"><select name="staff" class="form-select form-select-sm w-auto">${each(staff,s=>`<option value="${s.id}" ${s.id===i.assigned_to?'selected':''}>${esc(s.name)}</option>`)}</select><select name="priority" class="form-select form-select-sm w-auto">${each(['High','Medium','Low'],p=>`<option ${p===i.priority?'selected':''}>${p}</option>`)}</select><button data-act="assign" class="btn btn-sm btn-success">Assign</button></div>`}</td></tr>`)}</tbody></table></div>`:'<p class="text-muted">No issues match these filters.</p>';
   }
 }

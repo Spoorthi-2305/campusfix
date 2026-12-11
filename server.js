@@ -22,7 +22,7 @@ const sign=u=>jwt.sign({id:u.id,role:u.role,name:u.name},SECRET,{expiresIn:'8h'}
 const PUSH=process.env.VAPID_PUBLIC&&process.env.VAPID_PRIVATE;
 if(PUSH)webpush.setVapidDetails('mailto:'+(process.env.VAPID_EMAIL||'admin@campusfix.com'),process.env.VAPID_PUBLIC,process.env.VAPID_PRIVATE);
 const SMS_ON=process.env.TWILIO_SID&&process.env.TWILIO_TOKEN&&process.env.TWILIO_FROM;
-const SMS_TYPES=['ISSUE_ASSIGNED','ISSUE_RESOLVED'];   // SMS only for important events
+const SMS_TYPES=['ISSUE_ASSIGNED','ISSUE_RESOLVED','ISSUE_ESCALATED'];   // SMS only for important events
 const normPhone=p=>{const d=String(p||'').replace(/[^\d+]/g,'');if(/^\d{10}$/.test(d))return '+91'+d;if(/^91\d{10}$/.test(d))return '+'+d;return /^\+\d{8,15}$/.test(d)?d:null};
 async function sendSms(to,body){
   const {TWILIO_SID:sid,TWILIO_TOKEN:tok,TWILIO_FROM:from}=process.env;
@@ -64,6 +64,14 @@ app.post('/api/login',wrap(async(q,s)=>{
   const [[u]]=await db.execute('SELECT * FROM users WHERE email=?',[(q.body.email||'').trim().toLowerCase()]);
   if(!u||!(await bcrypt.compare(q.body.password||'',u.password)))return s.status(401).json({error:'Invalid email or password'});
   s.json({token:sign(u),user:{id:u.id,role:u.role,name:u.name}});
+}));
+
+app.post('/api/test-alert',auth(),wrap(async(q,s)=>{
+  const [[d]]=await db.execute('SELECT COUNT(*) n FROM push_subscriptions WHERE user_id=?',[q.user.id]);
+  const [[u]]=await db.execute('SELECT phone FROM users WHERE id=?',[q.user.id]);
+  await notify(q.user.id,null,'TEST','Test alert: CampusFix notifications are working');
+  if(SMS_ON&&u&&u.phone)await sendSms(u.phone,'CampusFix: test message. SMS alerts are working.');
+  s.json({pushOn:!!PUSH,devices:d.n,smsOn:!!SMS_ON,hasPhone:!!(u&&u.phone)});
 }));
 
 // ---- Forgot password (students) ----
@@ -198,7 +206,8 @@ app.patch('/api/password',auth(),wrap(async(q,s)=>{
 app.get('/api/stats',auth('admin'),wrap(async(q,s)=>{
   const [byStatus]=await db.execute('SELECT status,COUNT(*) n FROM issues GROUP BY status');
   const [hot]=await db.execute('SELECT location,COUNT(*) n FROM issues GROUP BY location ORDER BY n DESC LIMIT 5');
-  s.json({byStatus,hot});
+  const [[o]]=await db.execute("SELECT COUNT(*) n FROM issues WHERE escalation_level>0 AND status<>'Resolved'");
+  s.json({byStatus,hot,overdue:o.n,sla:SLA});
 }));
 
 app.get('/api/notifications',auth(),wrap(async(q,s)=>{const [r]=await db.execute('SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT 30',[q.user.id]);s.json(r)}));
@@ -216,9 +225,34 @@ io.on('connection',sk=>sk.join('user:'+sk.user.id));
 const PORT=process.env.PORT||3000;
 
 // Creates missing tables and default admin/staff accounts on first start (needed for hosted databases)
+// ---- SLA auto-escalation ----
+const SLA={High:+process.env.SLA_HIGH_HOURS||24,Medium:+process.env.SLA_MEDIUM_HOURS||72,Low:+process.env.SLA_LOW_HOURS||168};
+async function escalate(){
+  const [rows]=await db.query("SELECT id,priority,assigned_to,escalation_level,TIMESTAMPDIFF(MINUTE,created_at,NOW()) mins FROM issues WHERE status<>'Resolved' AND escalation_level<2");
+  for(const i of rows){
+    const h=SLA[i.priority],level=i.mins>=2*h*60?2:i.mins>=h*60?1:0;
+    if(level<=i.escalation_level)continue;
+    if(level===1){
+      const msg=`Issue #${i.id} is overdue (target for ${i.priority} priority is ${h}h)`;
+      await notifyAdmins(i.id,'ISSUE_OVERDUE',msg);
+      if(i.assigned_to)await notify(i.assigned_to,i.id,'ISSUE_OVERDUE','Reminder: '+msg);
+      await log(i.id,'Overdue',`Not resolved within ${h}h`,0);
+    }else{
+      const msg=`Issue #${i.id} is still unresolved after ${2*h}h. Priority raised to High`;
+      await db.execute("UPDATE issues SET priority='High' WHERE id=?",[i.id]);
+      await notifyAdmins(i.id,'ISSUE_ESCALATED',msg);
+      if(i.assigned_to)await notify(i.assigned_to,i.id,'ISSUE_ESCALATED','Urgent: '+msg);
+      await log(i.id,'Escalated','Priority raised to High after repeated SLA breach',0);
+    }
+    await db.execute('UPDATE issues SET escalation_level=?,escalated_at=NOW() WHERE id=?',[level,i.id]);
+  }
+}
+
 async function initDb(){
   const stmts=fs.readFileSync(__dirname+'/schema.sql','utf8').split(';').map(x=>x.trim()).filter(x=>x&&!/^(CREATE DATABASE|USE)\b/i.test(x));
   for(const st of stmts)await db.query(st);
+  for(const c of ['ALTER TABLE issues ADD COLUMN escalation_level TINYINT NOT NULL DEFAULT 0','ALTER TABLE issues ADD COLUMN escalated_at TIMESTAMP NULL'])
+    try{await db.query(c)}catch(e){if(e.code!=='ER_DUP_FIELDNAME')throw e}
   await db.query("UPDATE users SET name='Electrician' WHERE email='electrician@campusfix.com' AND name LIKE 'Ramesh%'");
   await db.query("UPDATE users SET name='Plumber' WHERE email='plumber@campusfix.com' AND name LIKE 'Suresh%'");
   const [[a]]=await db.query("SELECT COUNT(*) n FROM users WHERE role='admin'");
@@ -229,4 +263,4 @@ async function initDb(){
     console.log('Created default admin and staff accounts');
   }
 }
-initDb().then(()=>server.listen(PORT,()=>console.log('CampusFix running on port '+PORT))).catch(e=>{console.error('Database setup failed:',e.message);process.exit(1)});
+initDb().then(()=>{server.listen(PORT,()=>console.log('CampusFix running on port '+PORT));const run=()=>escalate().catch(e=>console.error('Escalation check failed:',e.message));run();setInterval(run,60*1000)}).catch(e=>{console.error('Database setup failed:',e.message);process.exit(1)});

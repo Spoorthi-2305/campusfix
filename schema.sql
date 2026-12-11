@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS issues(
   description TEXT NOT NULL, image VARCHAR(200),
   priority ENUM('Low','Medium','High') DEFAULT 'Medium',
   status ENUM('Reported','Assigned','In Progress','Resolved') DEFAULT 'Reported',
-  assigned_to INT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  assigned_to INT NULL, escalation_level TINYINT NOT NULL DEFAULT 0, escalated_at TIMESTAMP NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   FOREIGN KEY(student_id) REFERENCES users(id), FOREIGN KEY(assigned_to) REFERENCES users(id));
 CREATE TABLE IF NOT EXISTS issue_history(
